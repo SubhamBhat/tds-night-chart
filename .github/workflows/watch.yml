@@ -1,0 +1,46 @@
+name: night-chart-watch
+# Runs the GA6 chart watcher on GitHub's servers around the clock: each run polls for ~5h45m,
+# then starts the next run; the 15-minute schedule is a backup that queues a run if the chain breaks.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+concurrency:
+  group: night-chart-watch
+  cancel-in-progress: false
+permissions:
+  contents: write
+  actions: write
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          pip install -q requests playwright
+          python -m playwright install --with-deps chromium
+          npm install -g @anthropic-ai/claude-code
+          git config user.name "night-chart-bot"
+          git config user.email "night-chart-bot@users.noreply.github.com"
+      - name: Watch
+        env:
+          QUIZ_EMAIL: ${{ secrets.QUIZ_EMAIL }}
+          QUIZ_SIGN: ${{ secrets.QUIZ_SIGN }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          REPO_DIR: ${{ github.workspace }}
+          RUNS_DIR: ${{ runner.temp }}/runs
+          MAX_SECONDS: "20400"
+          PYTHONUNBUFFERED: "1"
+        run: python bot/watcher.py
+      - name: Start the next run
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run watch.yml --ref main
