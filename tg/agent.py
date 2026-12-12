@@ -216,11 +216,18 @@ class Agent:
         await self.start()
         await self.catch_up()
         w = asyncio.create_task(self.worker())
-        t0 = time.time()
+        t0, beat = time.time(), time.time()
         while time.time() - t0 < MAX_SECONDS:
-            await asyncio.sleep(60)
-            if int(time.time() - t0) % 1800 < 60:
-                log("alive")
+            await asyncio.sleep(90)
+            try:  # safety net: if a live update was missed (e.g. after a dropped connection), poll for it
+                if not self.client.is_connected():
+                    await self.client.connect()
+                await self.catch_up()
+            except Exception as e:
+                log("poll error:", type(e).__name__)
+            if time.time() - beat > 1800:
+                beat = time.time()
+                log("alive, connected" if self.client.is_connected() else "alive, NOT connected")
         while self.busy or not self.queue.empty():  # finish queued work before the cloud run ends
             await asyncio.sleep(10)
         w.cancel()
