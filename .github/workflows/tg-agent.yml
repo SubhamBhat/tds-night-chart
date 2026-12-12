@@ -1,0 +1,48 @@
+name: tg-agent
+# TDS Project 2 Telegram agent, around the clock: each run listens ~5h45m, then starts the next;
+# the 15-minute schedule restarts the chain if it breaks. Does nothing until the TG_SESSION secret exists.
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+concurrency:
+  group: tg-agent
+  cancel-in-progress: false
+permissions:
+  contents: read
+  actions: write
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    env:
+      HAS_SESSION: ${{ secrets.TG_SESSION != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        if: env.HAS_SESSION == 'true'
+      - uses: actions/setup-python@v5
+        if: env.HAS_SESSION == 'true'
+        with:
+          python-version: "3.12"
+      - name: Install
+        if: env.HAS_SESSION == 'true'
+        run: |
+          pip install -q telethon
+          npm install -g @anthropic-ai/claude-code
+      - name: Listen and answer
+        if: env.HAS_SESSION == 'true'
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          TG_SESSION: ${{ secrets.TG_SESSION }}
+          TG_GROUP_ID: ${{ secrets.TG_GROUP_ID }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          RUNS_DIR: ${{ runner.temp }}/tg-runs
+          MAX_SECONDS: "20400"
+          PYTHONUNBUFFERED: "1"
+        run: python tg/agent.py
+      - name: Start the next run
+        if: always() && env.HAS_SESSION == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run tg-agent.yml --ref main
