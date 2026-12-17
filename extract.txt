@@ -1,4 +1,5 @@
-Values are not in page text: each point in the inline script's `points` array carries a base64 PNG showing the exact revenue as digits.
-1. Run: python3 -I extract_imgs.py page.html imgs   (decodes the image data URIs for D01..D12 into imgs/Dxx.png; the script is saved next to this file)
-2. Read the digits in each PNG visually. Cross-checked against each point's "bucket" value (roughly bucket * 5k).
-Assignment ID is in the <code> element after "Assignment ID:".
+Values are not text in the page: each point has a base64 PNG (digits) in the inline script's "points" array of page.html/raw.html.
+1. Regex r'"label":"(D\d+)".*?base64,([^"]+)"' over the HTML; base64-decode each into a PNG (96x33).
+2. View each PNG and read the 5 digits (no OCR tool was available; read visually; sanity-checked against bar "bucket" heights, which are proportional).
+3. Assignment ID is in the <code> element after "Assignment ID:".
+Week 1 = D01-D06, Week 2 = D07-D12 (select dropdown).
