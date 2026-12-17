@@ -66,7 +66,14 @@ Rules:
 - If round > 1, read the bot's feedback in history: if your answer was accepted/correct or nothing more can improve it, do nothing.
 - Never submit to participation-guess or split-marks questions: the student answers those personally. If the bot's
   message shows an answer is already recorded for the student ("Your current guess", "Answer recorded"), do nothing.
-- If the trigger is not a task (a menu, an acknowledgement, an announcement), do nothing.
+- If the trigger is not a task (a menu, an acknowledgement, an announcement), or its deadline has passed, do nothing.
+  Times in context.json are UTC; IST = UTC + 5:30; "now" is the current UTC time.
+- Multi-step / group tasks (e.g. relay: each member shares a fragment in the group, then everyone submits all fragments):
+  do every step you can now (e.g. post your own fragment in the group, open the question if needed). If you still need
+  information that is not there yet (teammates' fragments or answers), ALSO write wait.json {{"reason": "..."}}: you will
+  be re-run automatically whenever new messages arrive, until the task is done. "recheck": true in context.json means you
+  started this task earlier: look for what is now available (MEMBER messages in either chat), submit when you can, and
+  don't repeat messages you already sent. When everything is submitted and accepted, write no wait.json.
 Write actions.json: a JSON list of at most 3 messages to send now, each {{"chat": "bot" or "group", "reply_to": <message id or null>,
 "text": "..."}}; write [] to send nothing. Also write notes.txt with one paragraph on what you did and why. Then print DONE."""
 
@@ -78,6 +85,7 @@ class Agent:
         self.seen = set()
         self.last_sent = {}  # chat key -> time of our last send
         self.busy = False
+        self.pending = {}  # trigger msg id -> {"key", "msg", "until", "checks", "next"}
 
     async def start(self):
         await self.client.start()
@@ -117,7 +125,36 @@ class Agent:
         key = self.key_of(event.chat_id)
         if key and await self.is_trigger(event.message, key):
             self.seen.add(event.message.id)
-            await self.queue.put((key, event.message))
+            await self.queue.put((key, event.message, False))
+        elif key and not event.message.out and self.pending:
+            for p in self.pending.values():  # new info (e.g. a teammate's fragment): re-check soon
+                p["next"] = min(p["next"], time.time() + 30)
+
+    async def restore_pending(self):
+        """After a restart, re-open recent multi-step tasks (last 6 h, with a deadline) so they can still be finished."""
+        cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=6)
+        for key, ent in self.chats.items():
+            async for m in self.client.iter_messages(ent, limit=40):
+                if m.date < cutoff:
+                    break
+                t = (m.raw_text or "").lower()
+                if (m.sender_id == self.bot.id and "deadline" in t and ("group" in t or "fragment" in t or "relay" in t)
+                        and not any(f"submit to {q}" in t for q in PROTECTED) and m.id not in self.pending):
+                    self.seen.add(m.id)
+                    self.pending[m.id] = {"key": key, "msg": m, "until": time.time() + 6 * 3600, "checks": 0, "next": time.time() + 20}
+        if self.pending:
+            log(f"restored {len(self.pending)} recent multi-step task(s) for re-checking")
+
+    async def recheck_due(self):
+        now = time.time()
+        for mid, p in list(self.pending.items()):
+            if now > p["until"] or p["checks"] >= 25:
+                self.pending.pop(mid)
+                log(f"stopped re-checking task {mid}")
+            elif now >= p["next"] and not self.busy:
+                p["checks"] += 1
+                p["next"] = now + 900  # at least every 15 min, sooner when new messages arrive
+                await self.queue.put((p["key"], p["msg"], True))
 
     async def catch_up(self):
         """Pick up tasks posted in the last 20 minutes that have no reply from us yet (e.g. during a restart)."""
@@ -131,7 +168,7 @@ class Agent:
                     break  # we already spoke after this
                 if m.sender_id == self.bot.id and await self.is_trigger(m, key):
                     self.seen.add(m.id)
-                    await self.queue.put((key, m))
+                    await self.queue.put((key, m, False))
                     break
 
     async def history(self, ent, limit):
@@ -196,19 +233,23 @@ class Agent:
                     return True
         return False
 
-    async def handle(self, key, trig):
+    async def handle(self, key, trig, recheck=False):
         folder = WORK / f"{dt.datetime.now():%Y%m%d-%H%M%S}-{key}-{trig.id}"
         folder.mkdir(parents=True)
-        log(f"task: bot message {trig.id} in {key}")
+        log(f"{'re-check' if recheck else 'task'}: bot message {trig.id} in {key}")
+        waiting = False
         other = "group" if key == "bot" else "bot"
         for rnd in range(1, 5):
             ctx = {"trigger": {"id": trig.id, "text": trig.raw_text, "time": trig.date.isoformat()}, "chat": key, "round": rnd,
                    "history": await self.history(self.chats[key], 40),
-                   "other_chat": await self.history(self.chats[other], 15) if other in self.chats else []}
+                   "other_chat": await self.history(self.chats[other], 30) if other in self.chats else [], "recheck": recheck,
+                   "now": dt.datetime.now(dt.timezone.utc).isoformat()}
             (folder / "context.json").write_text(json.dumps(ctx, indent=1, ensure_ascii=False), encoding="utf-8")
             (folder / "actions.json").unlink(missing_ok=True)
+            (folder / "wait.json").unlink(missing_ok=True)
             acts = await asyncio.to_thread(self.run_claude, folder)
-            log(f"round {rnd}: {len(acts)} action(s)")
+            waiting = (folder / "wait.json").exists()
+            log(f"round {rnd}: {len(acts)} action(s)" + (", waiting for more info" if waiting else ""))
             if not acts:
                 break
             sent = [s for s in [await self.send(a) for a in acts[:3]] if s]
@@ -216,30 +257,43 @@ class Agent:
                 break
             k, mid = sent[-1]
             await self.wait_feedback(k, mid)
-        log(f"task {trig.id} finished")
+        if waiting:
+            p = self.pending.setdefault(trig.id, {"key": key, "msg": trig, "until": time.time() + 6 * 3600, "checks": 0, "next": 0})
+            p["next"] = time.time() + 600
+            log(f"task {trig.id} waiting (will re-check on new messages)")
+        elif trig.id in self.pending:
+            self.pending.pop(trig.id)
+            log(f"task {trig.id} done")
+        else:
+            log(f"task {trig.id} finished")
 
     async def worker(self):
         while True:
-            key, msg = await self.queue.get()
+            key, msg, recheck = await self.queue.get()
             self.busy = True
             try:
-                await self.handle(key, msg)
+                await self.handle(key, msg, recheck)
             except Exception as e:
                 log("task error:", type(e).__name__, str(e)[:200])
             finally:
                 self.busy = False
+        self.pending = {}  # trigger msg id -> {"key", "msg", "until", "checks", "next"}
 
     async def main(self):
         await self.start()
         await self.catch_up()
+        await self.restore_pending()
         w = asyncio.create_task(self.worker())
-        t0, beat = time.time(), time.time()
+        t0, beat, tick = time.time(), time.time(), 0
         while time.time() - t0 < MAX_SECONDS:
-            await asyncio.sleep(90)
-            try:  # safety net: if a live update was missed (e.g. after a dropped connection), poll for it
-                if not self.client.is_connected():
-                    await self.client.connect()
-                await self.catch_up()
+            await asyncio.sleep(30)
+            tick += 1
+            try:
+                await self.recheck_due()
+                if tick % 3 == 0:  # safety net: if a live update was missed (e.g. after a dropped connection), poll for it
+                    if not self.client.is_connected():
+                        await self.client.connect()
+                    await self.catch_up()
             except Exception as e:
                 log("poll error:", type(e).__name__)
             if time.time() - beat > 1800:
