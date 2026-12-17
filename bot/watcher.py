@@ -211,7 +211,9 @@ def agent(run, deadline, feedback=""):
     log("agent: starting Claude Code")
     try:
         r = subprocess.run(cmd, cwd=run, env=env, capture_output=True, text=True, encoding="utf-8", timeout=900, shell=False)
-        (run / "agent.log").write_text(scrub((r.stdout or "") + "\n--- stderr ---\n" + (r.stderr or "")), encoding="utf-8")
+        out = scrub((r.stdout or "") + "\n--- stderr ---\n" + (r.stderr or ""))
+        (run / "agent.log").write_text(out, encoding="utf-8")
+        log(f"agent: exit {r.returncode}; output tail:", " | ".join(out.strip().splitlines())[-700:])
     except Exception as e:
         log("agent: failed", e)
         return None
@@ -298,9 +300,19 @@ def handle_window(st):
             log("FULL MARKS", res)
             return
         feedback = f"A first attempt got {res.get('correct')}/{res.get('total')} exact values: re-check every value and the assignment ID."
-    for i in range(2):
+    end = (deadline / 1000 if isinstance(deadline, (int, float)) and deadline > 1e11 else time.time() + 3600) - 90
+    attempt = 0
+    while time.time() < end and attempt < 12:
+        attempt += 1
+        if attempt in (4, 8):  # fresh capture in case the first one was incomplete
+            run = RUNS / dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+            run.mkdir(parents=True)
+            capture(chart_url(), run)
+        t_start = time.time()
         rep = agent(run, deadline, feedback)
         if not rep:
+            if time.time() - t_start < 90:
+                time.sleep(60)  # the agent bailed out fast (rate limit or error): wait, then retry
             continue
         extract = (run / "extract.txt").read_text(encoding="utf-8") if (run / "extract.txt").exists() else extract_script_text()
         res = submit(publish(rep, extract, "Claude Code agent extraction"))
@@ -311,8 +323,23 @@ def handle_window(st):
     log("window handled; best effort submitted")
 
 
+def selftest(html_file):
+    from capture import capture
+    run = RUNS / ("selftest-" + dt.datetime.now().strftime("%H%M%S"))
+    run.mkdir(parents=True)
+    url = Path(html_file).resolve().as_uri()
+    log("SELFTEST capture", url)
+    capture(url, run)
+    log("SELFTEST heuristic ->", heuristic(run))
+    global chart_url
+    chart_url = lambda: url
+    log("SELFTEST agent ->", agent(run, "selftest"))
+
+
 def main():
     RUNS.mkdir(exist_ok=True)
+    if "--selftest" in sys.argv:
+        return selftest(sys.argv[sys.argv.index("--selftest") + 1])
     once = "--once" in sys.argv
     if os.name == "nt" and not once:  # stop Windows idle-sleep while the watcher runs (released when it exits)
         import ctypes

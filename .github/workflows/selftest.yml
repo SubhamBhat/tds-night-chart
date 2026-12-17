@@ -1,0 +1,31 @@
+name: night-chart-selftest
+# Manual check that the cloud agent (capture + Claude Code) can extract a mock chart. Never publishes or submits.
+on:
+  workflow_dispatch:
+concurrency:
+  group: night-chart-selftest
+permissions:
+  contents: read
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          pip install -q requests playwright
+          python -m playwright install --with-deps chromium
+          npm install -g @anthropic-ai/claude-code
+      - name: Self-test on a mock chart
+        env:
+          QUIZ_EMAIL: ${{ secrets.QUIZ_EMAIL }}
+          QUIZ_SIGN: ${{ secrets.QUIZ_SIGN }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          REPO_DIR: ${{ github.workspace }}
+          RUNS_DIR: ${{ runner.temp }}/runs
+          PYTHONUNBUFFERED: "1"
+        run: python bot/watcher.py --selftest bot/mock/d3dates.html

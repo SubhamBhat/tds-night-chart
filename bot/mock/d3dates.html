@@ -1,0 +1,4 @@
+<!doctype html><html><body><p>Chart ID: Q-99812</p><table><tr><td>D01</td><td>2026-03-01</td></tr><tr><td>D02</td><td>2026-03-02</td></tr><tr><td>D03</td><td>2026-03-03</td></tr></table><svg id=s width=600 height=300></svg>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script>const d=[{date:'2026-03-01',rev:(1000*7.3)|0},{date:'2026-03-02',rev:8123},{date:'2026-03-03',rev:9555}];
+d3.select('#s').selectAll('rect').data(d).join('rect').attr('x',(_,i)=>50+i*100).attr('y',r=>300-r.rev/40).attr('width',60).attr('height',r=>r.rev/40).append('title').text(r=>r.date+': $'+r.rev.toLocaleString());</script></body></html>
