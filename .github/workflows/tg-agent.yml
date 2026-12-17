@@ -20,6 +20,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         if: env.HAS_SESSION == 'true'
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         if: env.HAS_SESSION == 'true'
         with:
@@ -27,8 +29,12 @@ jobs:
       - name: Install
         if: env.HAS_SESSION == 'true'
         run: |
-          pip install -q telethon
+          pip install -q telethon requests pandas numpy duckdb pillow beautifulsoup4 lxml pyyaml openpyxl playwright uv
+          python -m playwright install --with-deps chromium
           npm install -g @anthropic-ai/claude-code
+          git config --global user.name "TDS agent"
+          git config --global user.email "agent@users.noreply.github.com"
+          git config --global init.defaultBranch main
       - name: Listen and answer
         if: env.HAS_SESSION == 'true'
         env:

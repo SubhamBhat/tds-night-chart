@@ -74,8 +74,12 @@ Rules:
   be re-run automatically whenever new messages arrive, until the task is done. "recheck": true in context.json means you
   started this task earlier: look for what is now available (MEMBER messages in either chat), submit when you can, and
   don't repeat messages you already sent. When everything is submitted and accepted, write no wait.json.
-Write actions.json: a JSON list of at most 3 messages to send now, each {{"chat": "bot" or "group", "reply_to": <message id or null>,
-"text": "..."}}; write [] to send nothing. Also write notes.txt with one paragraph on what you did and why. Then print DONE."""
+- Messages may have "buttons" (inline keyboard) and "attachment" (a downloaded file under files/: open and use it).
+- Be exact: verify computed answers (re-run code, check formats, no trailing spaces/newlines unless asked).
+- Tools: Python (requests, pandas, numpy, duckdb, pillow, bs4, playwright are installed), git, curl, node, uv, jq, etc.
+Write actions.json: a JSON list of at most 3 actions to take now. A message is {{"chat": "bot" or "group", "reply_to": <message id
+or null>, "text": "..."}}; pressing an inline button is {{"chat": "bot" or "group", "click": {{"message_id": <id>, "text": "<button
+text>"}}}}. Write [] to send nothing. Also write notes.txt with one paragraph on what you did and why. Then print DONE."""
 
 
 class Agent:
@@ -107,19 +111,20 @@ class Agent:
     async def is_trigger(self, msg, key):
         if msg.sender_id != self.bot.id or msg.id in self.seen:
             return False
-        if time.time() - self.last_sent.get(key, 0) < 90:
-            return False  # the bot's feedback on our own answer
-        if msg.reply_to and msg.reply_to.reply_to_msg_id:
+        text = (msg.raw_text or "").lower()
+        if any(f"submit to {q}" in text for q in PROTECTED):
+            return False  # a question the student answers personally
+        newtask = len(text) > 300 or "/answer" in text or "reply to this message" in text or bool(msg.media) or bool(msg.buttons)
+        if not newtask and time.time() - self.last_sent.get(key, 0) < 90:
+            return False  # short feedback on our own answer (the running task reads it)
+        if not newtask and msg.reply_to and msg.reply_to.reply_to_msg_id:
             try:
                 parent = await self.client.get_messages(self.chats[key], ids=msg.reply_to.reply_to_msg_id)
                 if parent and parent.out:
                     return False
             except Exception:
                 pass
-        text = (msg.raw_text or "").lower()
-        if any(f"submit to {q}" in text for q in PROTECTED):
-            return False  # a question the student answers personally
-        return len(text) > 200 or any(m in text for m in MARKERS)
+        return bool(text.strip()) or bool(msg.media) or bool(msg.buttons)  # the AI decides whether it is a task
 
     async def on_message(self, event):
         key = self.key_of(event.chat_id)
@@ -171,7 +176,7 @@ class Agent:
                     await self.queue.put((key, m, False))
                     break
 
-    async def history(self, ent, limit):
+    async def history(self, ent, limit, folder=None):
         out = []
         async for m in self.client.iter_messages(ent, limit=limit):
             if m.out:
@@ -181,28 +186,72 @@ class Agent:
             else:
                 s = await m.get_sender()
                 who = "MEMBER:" + (getattr(s, "first_name", None) or "student")
-            out.append({"id": m.id, "from": who, "reply_to": m.reply_to.reply_to_msg_id if m.reply_to else None,
-                        "time": m.date.isoformat(), "text": m.raw_text})
+            item = {"id": m.id, "from": who, "reply_to": m.reply_to.reply_to_msg_id if m.reply_to else None,
+                    "time": m.date.isoformat(), "text": m.raw_text}
+            if m.buttons:
+                item["buttons"] = [[{"text": b.text, "url": getattr(b, "url", None)} for b in row] for row in m.buttons]
+            if m.media and folder is not None and who != "ME":
+                item["attachment"] = await self.save_media(m, folder)
+            out.append(item)
         return list(reversed(out))
 
-    def run_claude(self, folder):
-        env = {k: v for k, v in os.environ.items() if not k.startswith("TG_")}
-        cmd = ["claude", "-p", PROMPT, "--output-format", "text", "--allowedTools", "Read", "Write", "Edit", "Glob",
-               "Grep", "WebFetch", "WebSearch", "Bash(python:*)", "Bash(python3:*)", "Bash(ls:*)", "Bash(git hash-object:*)"]
+    async def save_media(self, m, folder):
+        """Download a message's file/photo (up to 25 MB) into files/ so the AI can open it."""
         try:
-            r = subprocess.run(cmd, cwd=folder, env=env, capture_output=True, text=True, encoding="utf-8", timeout=600)
-            (folder / "claude.log").write_text((r.stdout or "") + "\n--- stderr ---\n" + (r.stderr or ""), encoding="utf-8")
+            f = getattr(m, "file", None)
+            if f and f.size and f.size > 25e6:
+                return {"note": "file larger than 25 MB, not downloaded", "name": f.name}
+            dest = folder / "files"
+            dest.mkdir(exist_ok=True)
+            have = list(dest.glob(f"{m.id}_*"))
+            path = str(have[0]) if have else await m.download_media(file=str(dest / f"{m.id}_"))
+            return {"path": os.path.relpath(path, folder) if path else None, "name": getattr(f, "name", None),
+                    "mime": getattr(f, "mime_type", None)}
         except Exception as e:
-            log("claude failed:", type(e).__name__)
-            return []
-        try:
-            acts = json.loads((folder / "actions.json").read_text(encoding="utf-8"))
-            return acts if isinstance(acts, list) else []
-        except Exception:
-            log("no valid actions.json")
-            return []
+            return {"note": f"download failed: {type(e).__name__}"}
+
+    TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch"] + [f"Bash({c}:*)" for c in (
+        "python", "python3", "pip", "uv", "uvx", "node", "npm", "npx", "git", "curl", "wget", "jq", "ls", "cat", "head", "tail",
+        "grep", "sed", "awk", "sort", "uniq", "wc", "cut", "tr", "echo", "printf", "mkdir", "cp", "mv", "touch", "date", "base64",
+        "sha256sum", "sha1sum", "md5sum", "xxd", "openssl", "unzip", "tar", "gzip", "file", "find", "diff", "duckdb", "sqlite3")]
+
+    def run_claude(self, folder):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("TG_", "GH_", "GITHUB_TOKEN"))}
+        cmd = ["claude", "-p", PROMPT, "--output-format", "text", "--allowedTools", *self.TOOLS]
+        for attempt in range(3):
+            try:
+                r = subprocess.run(cmd, cwd=folder, env=env, capture_output=True, text=True, encoding="utf-8", timeout=900)
+                out = (r.stdout or "") + "\n--- stderr ---\n" + (r.stderr or "")
+                (folder / "claude.log").write_text(out, encoding="utf-8")
+            except Exception as e:
+                log("claude failed:", type(e).__name__)
+                continue
+            try:
+                acts = json.loads((folder / "actions.json").read_text(encoding="utf-8"))
+                return acts if isinstance(acts, list) else []
+            except Exception:
+                err = [l for l in out.splitlines() if re.search(r"error|limit|denied|credit|overloaded|timeout|not logged", l, re.I)]
+                log(f"no valid actions.json (exit {r.returncode}, attempt {attempt + 1}):", (err[-1] if err else "")[:200])
+                if r.returncode == 0 and not err:
+                    return []  # the AI finished without writing actions: treat as "nothing to send"
+                time.sleep(45)  # rate limit / overload / crash: wait, then retry
+        return []
 
     async def send(self, act):
+        if act.get("click"):  # press an inline button: {"chat", "click": {"message_id": id, "text": "button text"}}
+            c, key = act["click"], act.get("chat")
+            try:
+                msg = await self.client.get_messages(self.chats[key], ids=int(c["message_id"]))
+                if msg.sender_id != self.bot.id or any(q in (msg.raw_text or "").lower() for q in PROTECTED):
+                    log("refused a click (not a bot message or a protected question)")
+                    return None
+                await msg.click(text=c.get("text"))
+                self.last_sent[key] = time.time()
+                log(f"clicked a button in {key} (message {msg.id})")
+                return key, msg.id
+            except Exception as e:
+                log("click failed:", type(e).__name__)
+                return None
         key, text, reply_to = act.get("chat"), str(act.get("text") or "").strip(), act.get("reply_to")
         if key not in self.chats or not text or len(text) > 4000 or any(s in text for s in SECRETS):
             log("refused an action (bad chat, empty, too long or contains a secret)")
@@ -241,8 +290,8 @@ class Agent:
         other = "group" if key == "bot" else "bot"
         for rnd in range(1, 5):
             ctx = {"trigger": {"id": trig.id, "text": trig.raw_text, "time": trig.date.isoformat()}, "chat": key, "round": rnd,
-                   "history": await self.history(self.chats[key], 40),
-                   "other_chat": await self.history(self.chats[other], 30) if other in self.chats else [], "recheck": recheck,
+                   "history": await self.history(self.chats[key], 40, folder),
+                   "other_chat": await self.history(self.chats[other], 30, folder) if other in self.chats else [], "recheck": recheck,
                    "now": dt.datetime.now(dt.timezone.utc).isoformat()}
             (folder / "context.json").write_text(json.dumps(ctx, indent=1, ensure_ascii=False), encoding="utf-8")
             (folder / "actions.json").unlink(missing_ok=True)
