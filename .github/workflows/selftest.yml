@@ -28,4 +28,4 @@ jobs:
           REPO_DIR: ${{ github.workspace }}
           RUNS_DIR: ${{ runner.temp }}/runs
           PYTHONUNBUFFERED: "1"
-        run: python bot/watcher.py --selftest bot/mock/d3dates.html
+        run: python bot/watcher.py --selftest bot/mock/line_canvas.html

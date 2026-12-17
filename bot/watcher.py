@@ -197,6 +197,9 @@ page globals, hover-tooltip texts). The live page can be re-captured with:  pyth
 Task: the chart shows daily revenue. Find the assignment ID shown on the chart and the exact revenue for every date code
 (D01, D02, ...). Values must be exact whole-dollar integers: prefer the numbers in the page's data/scripts over reading pixels.
 If dates are shown as real dates, map them to their codes using whatever legend/table the page gives.
+If the values are not in the page data (e.g. a canvas or line chart), write a Playwright script that opens the page
+(file page.html, or re-capture) and hovers across every point/date to read the exact tooltip values; zoom/inspect as needed.
+Never give up and never finish without writing report.json: if some values stay uncertain, write your best reading for them.
 {feedback}
 Write report.json here as {{"assignment": "ID", "values": {{"D01": 12345, ...}}}} covering every date code, and write extract.txt
 with the exact Python script (or step-by-step instructions) you used, reproducible from page.html. Do not put any email address,
@@ -207,7 +210,8 @@ def agent(run, deadline, feedback=""):
     env = {**os.environ, "CHART_URL": chart_url()}
     prompt = AGENT_PROMPT.format(deadline=deadline, feedback=feedback, capture=(HERE / "capture.py").as_posix())
     cmd = ["claude", "-p", prompt, "--output-format", "text",
-           "--allowedTools", "Read", "Write", "Edit", "Glob", "Grep", "Bash(python:*)", "Bash(ls:*)"]
+           "--allowedTools", "Read", "Write", "Edit", "Glob", "Grep", "Bash(python:*)", "Bash(python3:*)", "Bash(node:*)",
+           "Bash(ls:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(grep:*)", "Bash(sed:*)", "Bash(jq:*)", "Bash(wc:*)"]
     log("agent: starting Claude Code")
     try:
         r = subprocess.run(cmd, cwd=run, env=env, capture_output=True, text=True, encoding="utf-8", timeout=900, shell=False)

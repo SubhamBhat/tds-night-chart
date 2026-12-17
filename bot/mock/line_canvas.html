@@ -1,0 +1,13 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Night revenue</title>
+<style>body{font-family:sans-serif;background:#fff}#tip{position:absolute;background:#222;color:#fff;padding:4px 8px;border-radius:4px;font-size:13px;display:none;pointer-events:none}</style></head>
+<body><h2>Daily revenue (line)</h2><p>Assignment: <b>NL-5C2E90</b></p>
+<canvas id="c" width="760" height="360"></canvas><div id="tip"></div>
+<details><summary>Date codes</summary><table><tr><td>D01</td><td>2026-11-03</td></tr><tr><td>D02</td><td>2026-11-04</td></tr><tr><td>D03</td><td>2026-11-05</td></tr><tr><td>D04</td><td>2026-11-06</td></tr><tr><td>D05</td><td>2026-11-07</td></tr><tr><td>D06</td><td>2026-11-08</td></tr><tr><td>D07</td><td>2026-11-09</td></tr><tr><td>D08</td><td>2026-11-10</td></tr><tr><td>D09</td><td>2026-11-11</td></tr><tr><td>D10</td><td>2026-11-12</td></tr><tr><td>D11</td><td>2026-11-13</td></tr><tr><td>D12</td><td>2026-11-14</td></tr><tr><td>D13</td><td>2026-11-15</td></tr><tr><td>D14</td><td>2026-11-16</td></tr><tr><td>D15</td><td>2026-11-17</td></tr><tr><td>D16</td><td>2026-11-18</td></tr><tr><td>D17</td><td>2026-11-19</td></tr><tr><td>D18</td><td>2026-11-20</td></tr><tr><td>D19</td><td>2026-11-21</td></tr><tr><td>D20</td><td>2026-11-22</td></tr><tr><td>D21</td><td>2026-11-23</td></tr></table></details>
+<script>(function(){const D=["2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-07", "2026-11-08", "2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-14", "2026-11-15", "2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23"];const V=JSON.parse(atob("Enh9fX5/ZWl8cXt9ZWl9fXlwZWl4f3h9cGVpcXx5f2VpcXl4e2Vpfn98fmVpf3txf2VpeH95f39laXx/fnBlaXh8eXF+ZWl4f3h6fGVpeHF/eH5laXh7cHp8ZWl8fXt9ZWl4en9+fWVpeHlweHtlaX18e3llaX19cXFlaXx8enxlaX58cXsU").split("").map(c=>String.fromCharCode(c.charCodeAt(0)^73)).join(""));
+const c=document.getElementById("c"),x=c.getContext("2d"),tip=document.getElementById("tip");
+const L=50,R=740,T=20,B=320,mx=20000,px=i=>L+(R-L)*i/(V.length-1),py=v=>B-(B-T)*v/mx;
+x.strokeStyle="#ccc";for(let g=0;g<=4;g++){x.beginPath();x.moveTo(L,py(g*5000));x.lineTo(R,py(g*5000));x.stroke()}
+x.strokeStyle="#2a6";x.lineWidth=2;x.beginPath();V.forEach((v,i)=>i?x.lineTo(px(i),py(v)):x.moveTo(px(i),py(v)));x.stroke();
+c.addEventListener("mousemove",e=>{const r=c.getBoundingClientRect(),mx_=e.clientX-r.left;const i=Math.round((mx_-L)/(R-L)*(V.length-1));
+if(i<0||i>=V.length){tip.style.display="none";return}tip.style.display="block";tip.style.left=(e.pageX+10)+"px";tip.style.top=(e.pageY-30)+"px";
+tip.textContent=D[i]+": $"+V[i].toLocaleString("en-US")});})();</script></body></html>
