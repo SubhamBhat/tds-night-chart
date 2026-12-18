@@ -1,5 +1,4 @@
-Values are not text in the page: each point has a base64 PNG (digits) in the inline script's "points" array of page.html/raw.html.
-1. Regex r'"label":"(D\d+)".*?base64,([^"]+)"' over the HTML; base64-decode each into a PNG (96x33).
-2. View each PNG and read the 5 digits (no OCR tool was available; read visually; sanity-checked against bar "bucket" heights, which are proportional).
-3. Assignment ID is in the <code> element after "Assignment ID:".
-Week 1 = D01-D06, Week 2 = D07-D12 (select dropdown).
+Values are not in text: page.html embeds a JS array `points` (label, bucket, base64 PNG image) in the module script.
+1. Regex the page for "label":"(D\d+)","bucket":\d+,"image":"data:image/png;base64,(...)" and base64-decode each to a PNG (96x33, 5 digits).
+2. View each PNG and read the 5-digit number. Sanity check: bucket*5000 approximates the value (all 12 agree within ~2k).
+3. Assignment ID is the <code> text after "Assignment ID:" in the page.
